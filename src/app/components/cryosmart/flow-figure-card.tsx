@@ -99,7 +99,7 @@ const MINIMAL_ROW_CAP = 6;
 const MODE_META: Record<FlowModeOption, { label: string; hint: string }> = {
   standard: {
     label: "标准",
-    hint: "谱系精选 — 中间步骤仅展示分类结果（Hetero refinement / Ab-initio / 3D 分类），Non-uniform、Local refinement、Import volume 等中间阶段省略并在箭头旁以「omitted: N×」注明；class 按 0,1,2… 从左到右排列，被下游使用的 class 细框标出；每 class 百分比+颗粒数、单图行统计居图下方；job id 标注 + 页脚",
+    hint: "完整谱系流程 — 保留所有中间精修与分类步骤（含 Non-uniform、Local refinement、Reconstruction、Hetero refinement 等），超长时仅折叠最早的单图阶段；class 按 0,1,2… 从左到右排列，被下游使用的 class 细框标出；每 class 百分比+颗粒数、单图行统计居图下方；job id 标注 + 页脚",
   },
   simplified: {
     label: "简化",
@@ -1319,7 +1319,7 @@ export function FlowFigureCard({ summary, loaded }: { summary: LineageSummary | 
         maxGroups: effectiveMaxGroups,
         simplified,
         minimal: flowMode === "minimal",
-        classificationMiddles: flowMode !== "manual",
+        classificationMiddles: flowMode === "simplified" || flowMode === "minimal",
       });
       if (manual) model = applyManualSelection(model, (uid) => manualSel[uid] !== false);
       const uniqueMaps = figureMapSources(model);
@@ -1548,9 +1548,8 @@ export function FlowFigureCard({ summary, loaded }: { summary: LineageSummary | 
           maxGroups: effectiveMaxGroups,
           simplified,
           minimal: flowMode === "minimal",
-          /* v3.73 (round-32): 标准/简化 decks curate classification-only
-           *  middles like 极简; manual keeps the user's own trim. */
-          classificationMiddles: flowMode !== "manual",
+          /* 标准与手动模式保留全部中间精修与分类阶段；简化/极简模式精选分类中间步骤。 */
+          classificationMiddles: flowMode === "simplified" || flowMode === "minimal",
         });
       }
       /* v3.59 手动模式: trim the model to the checked jobs BEFORE any

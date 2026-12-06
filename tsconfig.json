@@ -40,6 +40,7 @@
     "node_modules",
     "examples",
     "mini-services",
-    "src/tools"
+    "src/tools",
+    "*_backup.ts"
   ]
 }

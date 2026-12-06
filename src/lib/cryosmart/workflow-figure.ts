@@ -491,26 +491,33 @@ function spineUpstreamOf(
     const n = graph.byUid.get(u);
     return !!n && /^import_/i.test(n.job_type || "");
   };
-  const stack: string[] = [];
+  const particleStack: string[] = [];
+  const volumeStack: string[] = [];
   const pushParents = (u: string) => {
     const particle = graph.particleParentsOf.get(u) || [];
     const all = graph.parentsOf.get(u) || [];
-    // LIFO: particle-family parents go in LAST so they pop FIRST (v3.89
-    // per-parent rule — see the doc comment above). Volume/mask-only side
-    // parents ride the bottom and are only explored once the particle
-    // subtree is exhausted.
+    // Dual-stack LIFO: particle-family parents live in `particleStack` and
+    // always pop BEFORE `volumeStack`. If a node was previously queued as a
+    // volume/mask parent and is later reached via a particle chain, promote
+    // it out of `volumeStack` onto `particleStack` so a mask/volume side
+    // branch can never hijack the particle spine.
     for (const p of all) {
       if (particle.includes(p)) continue;
-      if (!seen.has(p) && !stack.includes(p)) stack.push(p);
+      if (!seen.has(p) && !particleStack.includes(p) && !volumeStack.includes(p)) {
+        volumeStack.push(p);
+      }
     }
     for (const p of particle) {
-      if (!seen.has(p) && !stack.includes(p)) stack.push(p);
+      if (seen.has(p)) continue;
+      const vIdx = volumeStack.indexOf(p);
+      if (vIdx >= 0) volumeStack.splice(vIdx, 1);
+      if (!particleStack.includes(p)) particleStack.push(p);
     }
   };
   pushParents(uid);
   let expansions = 0;
-  while (stack.length && expansions++ < 64) {
-    const cur = stack.pop()!;
+  while ((particleStack.length || volumeStack.length) && expansions++ < 128) {
+    const cur = particleStack.length ? particleStack.pop()! : volumeStack.pop()!;
     if (seen.has(cur)) continue;
     const node = graph.byUid.get(cur);
     if (node && normalMapAssets(node).length > 0 && !(skipImportSeeds && isImportSeed(cur))) {
@@ -1325,7 +1332,8 @@ export function buildFlowFigureModel(
    * “represented by a displayed N× row” apart from “dropped”. */
   let mergedInto: Map<string, string> | null = null;
   if (minimal && staged.length) {
-    const merged = mergeMinimalRuns(staged, warnings);
+    const boundaryUids = forcedFirstUid ? new Set([forcedFirstUid]) : undefined;
+    const merged = mergeMinimalRuns(staged, warnings, boundaryUids);
     staged = merged.groups;
     mergedInto = merged.mergedInto;
   }
@@ -1713,8 +1721,14 @@ function curateMinimalFlow(
    * sat above the funnel head. Forward-fill in flow order once the
    * backward pass (closest-to-final first, the round-20/21-approved
    * priority) has spent the remaining budget. */
-  for (let i = 0; i < firstIdx && chosen.size < maxGroups; i++) {
-    if (isClassRow(groups[i])) chosen.add(i);
+  /* v3.75 / v3.93: only forward-fill if we do NOT already have a higher-count
+   * funnel head (`firstIdx === 0`). When `firstIdx > 0` (e.g. P275 J89 where
+   * J51 has 2,005,992 particles and J22 has 9,840), stages upstream of
+   * `firstIdx` are intentionally excluded from the funnel. */
+  if (firstIdx === 0) {
+    for (let i = 0; i < firstIdx && chosen.size < maxGroups; i++) {
+      if (isClassRow(groups[i])) chosen.add(i);
+    }
   }
   if (chosen.size === groups.length) return groups;
   const kept = groups.filter((_, i) => chosen.has(i));
@@ -1753,6 +1767,7 @@ function curateMinimalFlow(
 function mergeMinimalRuns(
   groups: FlowFigureItem[][],
   warnings: string[],
+  protectedBoundaryUids?: Set<string>,
 ): { groups: FlowFigureItem[][]; mergedInto: Map<string, string> } {
   const out: FlowFigureItem[][] = [];
   const mergedInto = new Map<string, string>();
@@ -1765,6 +1780,14 @@ function mergeMinimalRuns(
       run[run.length - 1].length === 1 &&
       run[run.length - 1][0].label === groups[i + 1][0].label
     ) {
+      const prevItem = run[run.length - 1][0];
+      const nextItem = groups[i + 1][0];
+      if (protectedBoundaryUids?.has(nextItem.uid)) break;
+      const prevCount = prevItem.particleTotal ?? prevItem.entryParticleCount ?? null;
+      const nextCount = nextItem.entryParticleCount ?? nextItem.particleTotal ?? null;
+      if (prevCount != null && prevCount > 0 && nextCount != null && nextCount > prevCount * 1.25) {
+        break;
+      }
       run.push(groups[i + 1]);
       i += 1;
     }
